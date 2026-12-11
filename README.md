@@ -429,7 +429,7 @@ A design is not evidence. Run these and keep the output. Pass criteria are sugge
 - ASD, *Essentials for OT*, 2026.
 - ASD, *Essentials series: Reading guide*, 2026.
 - ASD, *CI Fortify: Guidance for Australian critical infrastructure service continuity and resilience*, 2025.
-- ASD CI Fortify page: <https://www.cyber.gov.au/business-government/secure-design/operational-technology-environments/ci-fortify> (checked 11 December 2026 against a stored copy of the page).
+- ASD CI Fortify page: <https://www.cyber.gov.au/business-government/secure-design/operational-technology-environments/ci-fortify>.
 - ASD contact: 1300 CYBER1 (1300 292 371).
 
 ASD publications are © Commonwealth of Australia. This file paraphrases them and is not a substitute for the originals.
