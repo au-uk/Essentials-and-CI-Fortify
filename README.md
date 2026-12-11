@@ -1,4 +1,4 @@
-# ASD Essentials and CI Fortify: Operator Guide
+# ASD Essentials and CI Fortify: SRE Operator Guide
 
 A technical summary of two ASD publications for the people who build and run OT: what each action asks for, how it is commonly implemented, how to test it, and a reference IT and OT architecture that gives every action a home.
 
