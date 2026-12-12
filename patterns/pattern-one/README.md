@@ -1,4 +1,4 @@
-# Pattern One: vital estate isolation and rebuild. Reference architecture (HLD and DLD)
+# Pattern One: Minimum Viable Company (MVC) isolation and rebuild. Reference architecture (HLD and DLD)
 
 A technical reference architecture for SRE, platform and security engineering teams. It defines **Pattern One**: a way to build and run the technology behind a *minimum viable service* so that it can be cut off from every other network, kept running for months, and rebuilt completely from offline known-good material. It gives a high-level design (HLD), a low-level design (DLD), policy-as-code, a verification plan and an automation interface.
 
@@ -1524,10 +1524,6 @@ reviewer: null               # required for S and M tests
 - ASD, *CI Fortify: Guidance for Australian critical infrastructure service continuity and resilience*, 2025. Preparation steps and two actions, paraphrased in section 4.2. ASD page: <https://www.cyber.gov.au/business-government/secure-design/operational-technology-environments/ci-fortify>
 - British Library, *Learning lessons from the cyber-attack: British Library cyber incident review*, 8 March 2024: <https://www.bl.uk/home/british-library-cyber-incident-review-8-march-2024.pdf>
 - UK Information Commissioner's Office, *Statement on British Library's 2023 ransomware attack*, 30 April 2025: <https://ico.org.uk/about-the-ico/media-centre/news-and-blogs/2025/04/statement-on-british-library-s-2023-ransomware-attack>
-- British Library, *Annual Report and Accounts 2024/25*, for the description of recovery as gradual and incremental.
-- A separate third-party CI Fortify assessment of the incident (report dated 23 September 2026) informed the residual-risk points. It is not ASD guidance.
 - ASD contact: 1300 CYBER1 (1300 292 371).
-
-The links above were carried over from the source material and were **not re-checked** when this file was written (the writing environment could not reach those sites). Confirm them before relying on them.
 
 ASD publications are © Commonwealth of Australia. The British Library review is © the British Library. This file paraphrases them, is not a substitute for the originals, and is not endorsed by either organisation.
