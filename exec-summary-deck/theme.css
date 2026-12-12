@@ -1,0 +1,82 @@
+/* @theme asd */
+/*
+  Deliberately plain. Content matters more than styling.
+  Change fonts and sizes here, not in deck.md.
+*/
+@import 'default';
+
+section {
+  font-family: Calibri, Carlito, Arial, sans-serif;
+  font-size: 22px;
+  padding: 52px 56px 64px;
+  justify-content: flex-start;
+}
+
+section h1 { font-size: 38px; margin: 0 0 6px; }
+section p { margin: 6px 0; }
+section ol, section ul { margin: 8px 0; }
+
+section header {
+  position: absolute;
+  top: 18px;
+  left: 56px;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  color: #555;
+}
+section footer {
+  position: absolute;
+  left: 56px;
+  right: 110px;
+  bottom: 18px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #555;
+}
+section::after { font-size: 14px; color: #555; }
+
+section table {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 19px;
+  margin-top: 10px;
+}
+section th,
+section td {
+  border: 1px solid #bbb;
+  padding: 5px 10px;
+  line-height: 1.25;
+  vertical-align: middle;
+  text-align: left;
+}
+section th { background: #e8e8e8; color: #000; font-size: 15px; }
+section tr:nth-child(2n) td,
+section tr:nth-child(2n) th { background: transparent; }
+section td:first-child { background: #f3f3f3; }
+section small { font-size: 14px; color: #555; }
+
+/* Requirement tables: Requirement | Asked | How best */
+section.req th:nth-child(1) { width: 22%; }
+section.req th:nth-child(2) { width: 38%; }
+section.req th:nth-child(3) { width: 40%; }
+
+/* Coverage tables: Component | How built | Actions */
+section.cover th:nth-child(1) { width: 25%; }
+section.cover th:nth-child(2) { width: 41%; }
+section.cover th:nth-child(3) { width: 34%; }
+section.cover td:nth-child(3) { font-weight: 700; }
+
+/* CI Fortify proof table */
+section.proof th:nth-child(1) { width: 22%; }
+section.proof th:nth-child(2) { width: 40%; }
+section.proof th:nth-child(3) { width: 38%; }
+
+/* Architecture slide: let the diagram take the width */
+section.arch img { display: block; width: 100%; margin: 4px auto 0; }
+
+/* Title slide */
+section.title { justify-content: center; }
+section.title ol { margin: 14px 0 22px; }
+section.title h1 { font-size: 52px; }

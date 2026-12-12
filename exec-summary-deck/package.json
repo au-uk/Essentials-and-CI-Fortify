@@ -1,0 +1,16 @@
+{
+  "name": "asd-essentials-deck",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Slide deck: ASD Essentials for OT, CI Fortify and a reference IT/OT architecture, written in Markdown (Marp).",
+  "scripts": {
+    "pdf": "marp deck.md -o dist/deck.pdf",
+    "html": "marp deck.md -o dist/deck.html",
+    "preview": "marp deck.md --preview",
+    "check": "node scripts/check.mjs",
+    "build": "npm run check && npm run pdf"
+  },
+  "devDependencies": {
+    "@marp-team/marp-cli": "^4.5.1"
+  }
+}
