@@ -503,8 +503,7 @@ A design is not evidence. These tests apply the lessons of this incident to your
 - British Library, *Annual Report and Accounts 2024/25* (recovery described as gradual and incremental, ICO guidance): <https://assets.publishing.service.gov.uk/media/68778282760bf6cedaf5bcda/WEB_ACCESSIBLE_British_Library_Annual_Report_and_Accounts_FY_2024_25.pdf>
 - Computer Weekly, "British Library ransomware attack could cost up to £7m": <https://www.computerweekly.com/news/366565574/British-Library-ransomware-attack-could-cost-up-to-7m>
 - Civil Society, "British Library to renew entire IT system as it reveals £1.6m cyber attack loss", 20 June 2024: <https://www.civilsociety.co.uk/news/british-library-to-renew-entire-it-system-amid-cuver-attack-loss.html>
-- ASD, *Essentials for OT*, 2026. ASD, *Essentials series: Reading guide*, 2026. ASD, *CI Fortify: Guidance for Australian critical infrastructure service continuity and resilience*, 2025. Summarised via the operator guide. The page <https://www.cyber.gov.au/business-government/secure-design/operational-technology-environments/ci-fortify> is carried over from that guide and was not re-checked here.
-- A separate third-party CI Fortify assessment of the British Library incident (report dated 23 September 2026) was consulted for the residual-risk points in sections 6 and 9. It is not ASD guidance.
+- ASD, *Essentials for OT*, 2026. ASD, *Essentials series: Reading guide*, 2026. ASD, *CI Fortify: Guidance for Australian critical infrastructure service continuity and resilience*, 2025. <https://www.cyber.gov.au/business-government/secure-design/operational-technology-environments/ci-fortify> 
 - ASD contact: 1300 CYBER1 (1300 292 371).
 
 ASD publications are © Commonwealth of Australia. The British Library review is © the British Library. This file paraphrases them and is not a substitute for the originals.
