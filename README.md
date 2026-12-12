@@ -1,6 +1,6 @@
 # ASD Essentials and CI Fortify: SRE Operator Guide
 
-A technical summary of two ASD publications for the people who build and run OT: what each action asks for, how it is commonly implemented, how to test it, and a reference IT and OT architecture that gives every action a home.
+A technical summary of two ASD publications for the people who build and run stuff: what each action asks for, how it is commonly implemented, how to test it, and a reference IT and OT architecture that gives every action a home.
 
 > **Status.** Unofficial summary, paraphrased from ASD's *Essentials for OT* (2026), the *Essentials series reading guide* (2026) and *CI Fortify* (2025). Not endorsed by ASD. Not an assessment. The "Implementation" columns, the architecture and the tests are suggested good practice, not ASD requirements. ASD's actions are technology-agnostic.
 
