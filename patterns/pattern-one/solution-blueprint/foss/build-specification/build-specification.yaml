@@ -1,0 +1,694 @@
+build_specification:
+  version: '1.0'
+  date: '2026-12-15'
+  status_codes:
+    V: web checked 2026-12-14/15
+    M: mixed
+    K: Please confirm at time of deployment
+    D: distribution snapshot
+components:
+- id: BC-01
+  name: Proxmox VE (hypervisor and cluster)
+  blueprint:
+  - SB-44
+  - SB-30
+  pin: 9.3.x (9.3 released 2026-11-25, Debian 13 base). Adopt each new minor after its second patch release.
+  status: V
+  licence: AGPL-3.0
+  ports: 8006/tcp web and API, 22/tcp ssh (admin network only), 5405-5412/udp corosync (cluster network only), 60000-60050/tcp
+    live migration (cluster network only)
+- id: BC-02
+  name: Proxmox Backup Server (backup engine)
+  blueprint:
+  - SB-28
+  - SB-29
+  pin: 4.2.x (4.2 released 2026-04-29, Debian 13 base). Keep PBS on the same minor line as PVE support allows.
+  status: V
+  licence: AGPL-3.0
+  ports: 8007/tcp web and API (backup network only)
+- id: BC-03
+  name: AlmaLinux (guest and bare-metal operating system)
+  blueprint:
+  - SB-44
+  pin: 10.3 (released 2026-11-16, 10-year lifecycle, security support to 2035-05-31). Use the dated repository snapshot of
+    BC-21.
+  status: V
+  licence: GPL and others (EX-01)
+  ports: 22/tcp ssh (from admin network only), 123/udp chrony (clients), service ports per component
+- id: BC-04
+  name: OPNsense (zone firewall pairs)
+  blueprint:
+  - SB-04
+  - SB-27
+  pin: 26.7.x (26.7 released July 2026, latest 26.7.11 on 2026-12-08). Two major releases a year. Support ends about 6 months
+    after the next release, so plan two upgrades a year.
+  status: V
+  licence: BSD-2-Clause
+  ports: 443/tcp web (Z8 only), 22/tcp ssh (Z8 only)
+- id: BC-05
+  name: FreeIPA (directory, Kerberos, DNS, certificate authority)
+  blueprint:
+  - SB-10
+  - SB-12
+  - SB-13
+  pin: Distribution package at the pinned snapshot (4.12 or 4.13 line, K). Not a container.
+  status: D
+  licence: GPL-3.0
+  ports: 389,636/tcp LDAP, 88,464/tcp+udp Kerberos, 53/tcp+udp DNS, 80,443/tcp web
+- id: BC-06
+  name: chrony with GNSS and holdover (time service)
+  blueprint:
+  - SB-11
+  pin: Distribution package at the pinned snapshot (4.x, K). linuxptp where PTP is needed.
+  status: D
+  licence: GPL-2.0
+  ports: 123/udp, 4460/tcp (NTS key exchange)
+- id: BC-07
+  name: OpenBao (secrets, SSH CA, break-glass)
+  blueprint:
+  - SB-13
+  - SB-39
+  - SB-27
+  pin: 2.6.x latest patch at build time. 2.6.1 was released 2026-07-22. The patch must include the fix for the remote-code-execution
+    flaw reported in October 2026. Only the latest release line receives fixes.
+  status: V
+  licence: MPL-2.0
+  ports: 8200/tcp API (Z8 and named Z4 clients), 8201/tcp cluster
+- id: BC-08
+  name: Keycloak (gateway identity, phishing-resistant MFA)
+  blueprint:
+  - SB-08
+  - SB-16
+  pin: 26.8.x (26.8 released 2026-10-01, latest 26.8.2 on 2026-11-05). Keycloak supports only the latest minor.
+  status: V
+  licence: Apache-2.0
+  ports: 8443/tcp via nginx 443
+- id: BC-09
+  name: Apache Guacamole (remote access gateway and session recording)
+  blueprint:
+  - SB-07
+  - SB-09
+  pin: 1.6.0 (the 1.6.x line).
+  status: V
+  licence: Apache-2.0
+  ports: 443/tcp (to users), 4822/tcp guacd (local), outbound RDP, SSH, VNC to approved targets only
+- id: BC-10
+  name: PostgreSQL (shared pattern, one instance per application)
+  blueprint:
+  - SB-02
+  - SB-08
+  - SB-09
+  pin: 'Distribution AppStream stream at the pinned snapshot stream: use the newest stream offered in AppStream. PostgreSQL
+    18 is supported to 2030-11-14 (V). Whether AlmaLinux 10 offers the 18 stream is K: check. If only 16 is offered, its community
+    support ends 2028-11-09 (K, five-year policy).'
+  status: D
+  licence: PostgreSQL licence
+  ports: 5432/tcp (local or application network only)
+- id: BC-11
+  name: 'NetBox (registers: source of truth)'
+  blueprint:
+  - SB-02
+  - SB-05
+  pin: Latest 4.x stable at build time (K). Check supported PostgreSQL and Python versions in the release notes.
+  status: K
+  licence: Apache-2.0
+  ports: 443/tcp via nginx
+- id: BC-12
+  name: Wazuh (manager, indexer, dashboard, agents)
+  blueprint:
+  - SB-18
+  - SB-26
+  - SB-25
+  - SB-23
+  pin: 4.14.x (4.14.7 released 2026-07-30). All three server parts and the agents must share the same version. Check whether
+    a 5.0 release exists (K) and do not adopt it before its second patch release.
+  status: V
+  licence: 'GPL-2.0 (platform, with Apache-2.0 parts). One source lists the engine as AGPL-3.0 or later: legal review before
+    final selection.'
+  ports: 1514/tcp, 1515/tcp, 55000/tcp (manager), 9200,9300/tcp (indexer, cluster network only), 443/tcp (dashboard)
+- id: BC-13
+  name: Malcolm with Hedgehog sensors (network sensing)
+  blueprint:
+  - SB-17
+  - SB-03
+  pin: 'Latest Malcolm release at build time (K). Zeek and Suricata versions are fixed inside the release: record them. Suricata
+    8.0.8 was released 2026-10-29 (V). Zeek 9.0 LTS was released 2026-09-14 (V).'
+  status: M
+  licence: Malcolm Apache-2.0, Zeek BSD, Suricata GPL-2.0, Arkime Apache-2.0
+  ports: 443/tcp (server), 5044/tcp and similar sensor forwarding ports (sensor network only)
+- id: BC-14
+  name: Prometheus, Alertmanager and exporters (metrics and alerting)
+  blueprint:
+  - SB-20
+  - SB-21
+  pin: Prometheus 3.13.x LTS (3.13.6 released 2026-12-03, LTS security support to 2027-07-31). Plan the move to the next LTS
+    in mid-2027.
+  status: V
+  licence: Apache-2.0
+  ports: 9090, 9093, 9100 and exporter ports (monitoring network only)
+- id: BC-15
+  name: Grafana (dashboards)
+  blueprint:
+  - SB-20
+  - SB-43
+  pin: '13.3.x, latest patch at build time (13.3 has security support to 2027-07-20). 13.4.0 was released 2026-12-08: wait
+    for its second patch release before moving.'
+  status: V
+  licence: AGPL-3.0
+  ports: 3000/tcp via nginx 443
+- id: BC-16
+  name: Fluent Bit (log and event transport)
+  blueprint:
+  - SB-19
+  pin: 4.x latest patch at build time (K).
+  status: K
+  licence: Apache-2.0
+  ports: 2020/tcp metrics (local), 24224/tcp (collector)
+- id: BC-17
+  name: SeaweedFS (S3 object store with Object Lock) and LTO WORM tape
+  blueprint:
+  - SB-19
+  - SB-43
+  - SB-29
+  pin: Latest 4.x release at build time (K). Object Lock behaviour must pass AT-20 in the lab before use.
+  status: K
+  licence: Apache-2.0
+  ports: 8333/tcp S3, 9333/tcp master, 8080/tcp volume, 8888/tcp filer (Z2 internal only)
+- id: BC-18
+  name: ansible-core and Semaphore UI (automation runner)
+  blueprint:
+  - SB-41
+  - SB-42
+  - SB-33
+  pin: ansible-core 2.21.x (2.21.7 seen on 2026-12-14; 2.22.1 was released 2026-11-30 and 2.20 is supported to 2027-05-31,
+    so confirm the 2.21 end date). Collections pinned with hashes in requirements.yml. Semaphore latest stable at build time
+    (K).
+  status: V
+  licence: GPL-3.0 (ansible-core), MIT (Semaphore)
+  ports: 3000/tcp (Semaphore, Z8 only), outbound ssh and WinRM to managed hosts
+- id: BC-19
+  name: Forgejo and Forgejo runner (source forge and CI)
+  blueprint:
+  - SB-40
+  pin: 15.0.x LTS (15.0.13 released 2026-12-10, support to 2027-07-15). Quarterly feature releases (17.0 released 2026-10-15)
+    are not used.
+  status: V
+  licence: GPL-3.0 or later (from v9.0)
+  ports: 443/tcp via nginx, 2222/tcp ssh
+- id: BC-20
+  name: Zot registry, Trivy, cosign, syft, grype (images and artefacts)
+  blueprint:
+  - SB-31
+  - SB-32
+  pin: Zot latest stable (K). Trivy, cosign, syft, grype latest stable at build time (K).
+  status: K
+  licence: Apache-2.0
+  ports: 5000/tcp via nginx 443
+- id: BC-21
+  name: Local OS repository mirror (reposync, createrepo_c, nginx)
+  blueprint:
+  - SB-31
+  - SB-25
+  pin: Dated snapshots of the AlmaLinux 10 BaseOS, AppStream, CRB and EPEL (if used) repositories.
+  status: D
+  licence: GPL and others
+  ports: 443/tcp
+- id: BC-22
+  name: proxmox-offline-mirror (Proxmox repositories)
+  blueprint:
+  - SB-31
+  pin: Latest release from Proxmox.
+  status: K
+  licence: AGPL-3.0
+  ports: 443/tcp (via nginx)
+- id: BC-23
+  name: ansible-rulebook (event-driven trigger engine)
+  blueprint:
+  - SB-21
+  - SB-27
+  pin: Version that ships with the ansible-core 2.21 execution environment (K).
+  status: K
+  licence: Apache-2.0
+  ports: 5000/tcp (local)
+- id: BC-24
+  name: Velociraptor (hunt and forensic collection)
+  blueprint:
+  - SB-22
+  pin: Latest 0.7x release at build time (K).
+  status: K
+  licence: AGPL-3.0
+  ports: 8000/tcp (clients), 8889/tcp (GUI, Z8 only)
+- id: BC-25
+  name: Host hardening set (OpenSCAP, fapolicyd, AIDE, USBGuard, auditd, nftables)
+  blueprint:
+  - SB-23
+  - SB-24
+  - SB-45
+  pin: Distribution packages at the pinned snapshot.
+  status: D
+  licence: LGPL, GPL
+  ports: none
+- id: BC-26
+  name: Squid and Unbound (egress control and resolver)
+  blueprint:
+  - SB-37
+  pin: Distribution packages at the pinned snapshot.
+  status: D
+  licence: GPL-2.0 (Squid), BSD (Unbound)
+  ports: 3128/tcp, 53/tcp+udp
+- id: BC-27
+  name: DFIR-IRIS (incident reporting and case management)
+  blueprint:
+  - SB-35
+  pin: Latest stable at build time (K).
+  status: K
+  licence: LGPL-3.0
+  ports: 443/tcp
+- id: BC-28
+  name: MkDocs and nginx (documentation and printed packs)
+  blueprint:
+  - SB-36
+  pin: Latest stable MkDocs at build time (K). Pandoc or Typst for PDF.
+  status: K
+  licence: BSD
+  ports: 443/tcp
+- id: BC-29
+  name: Matrix Synapse and Element Web (out-of-band messaging), paging
+  blueprint:
+  - SB-34
+  - SB-35
+  pin: Latest stable at build time (K).
+  status: K
+  licence: AGPL-3.0 (Synapse), Apache-2.0 (Element)
+  ports: 8008/tcp via nginx 443
+- id: BC-30
+  name: osquery (host queries)
+  blueprint:
+  - SB-03
+  - SB-22
+  pin: Latest stable at build time (K).
+  status: K
+  licence: Apache-2.0 or GPL-2.0 at your option
+  ports: none
+- id: BC-31
+  name: Oxidized, Batfish and OpenCanary (network config, analysis and honeytokens)
+  blueprint:
+  - SB-05
+  - SB-38
+  pin: Latest stable at build time (K).
+  status: K
+  licence: Apache-2.0
+  ports: Batfish 9996/tcp (local)
+- id: BC-32
+  name: Podman and Quadlet (container runtime on VMs)
+  blueprint:
+  - SB-44
+  pin: Distribution package at the pinned snapshot (5.x line).
+  status: D
+  licence: Apache-2.0
+  ports: none
+- id: BC-33
+  name: Release bundle tooling (skopeo, minisign, bundle script)
+  blueprint:
+  - SB-31
+  - SB-32
+  pin: Distribution packages for skopeo. minisign latest stable (K).
+  status: K
+  licence: Apache-2.0, ISC
+  ports: none
+- id: BC-34
+  name: Privileged admin workstation image (PAW)
+  blueprint:
+  - SB-15
+  pin: AlmaLinux 10.3 workstation profile from the BC-03 pipeline. Kernel and packages at the pinned snapshot.
+  status: D
+  licence: GPL and others
+  ports: none
+- id: BC-35
+  name: CISO Assistant Community Edition (governance and exercise tracker, optional)
+  blueprint:
+  - SB-01
+  pin: Latest stable release at build time (K). Use the community edition only.
+  status: K
+  licence: AGPL-3.0 (community edition)
+  ports: 443/tcp
+- id: BC-36
+  name: Network switching (existing managed switches)
+  blueprint:
+  - SB-06
+  pin: Vendor firmware at the version approved by the supplier. Not pinned here.
+  status: K
+  licence: Vendor
+  ports: 22/tcp (Z8 only)
+- id: BC-37
+  name: Vendor licence and activation services
+  blueprint:
+  - SB-14
+  pin: Vendor products. Versions as supplied by the vendors.
+  status: K
+  licence: Vendor
+  ports: Vendor-defined
+time_budgets:
+- id: TB-01
+  activity: Install a bare-metal Proxmox node from power on to cluster joined
+  target: 30 minutes
+  test: AT-01
+- id: TB-02
+  activity: Create a new VM from the golden template
+  target: 5 minutes to login, 10 minutes to service ready
+  test: AT-02
+- id: TB-03
+  activity: Rebuild golden image
+  target: 60 minutes
+  test: AT-03
+- id: TB-04
+  activity: Full backup of a 100 GB VM, first run
+  target: 15 minutes
+  test: AT-04
+- id: TB-05
+  activity: Incremental backup of the same VM
+  target: Under 2 minutes
+  test: AT-04
+- id: TB-06
+  activity: Restore a 100 GB VM and start it
+  target: Under 5 minutes to running, 20 minutes to complete
+  test: AT-05
+- id: TB-07
+  activity: Restore the full Class A set (about 14 VMs)
+  target: Under 1 hour to running
+  test: AT-06
+- id: TB-08
+  activity: Restore the whole estate (about 40 VMs) onto rebuilt hardware
+  target: Under 24 hours
+  test: AT-07
+- id: TB-09
+  activity: Restore from LTO tape
+  target: 'About 360 MB/s native (K): 1 TB in about 50 minutes after the cartridge is loaded'
+  test: AT-08
+- id: TB-10
+  activity: Patch one VM through a ring
+  target: Under 15 minutes including backup
+  test: AT-09
+- id: TB-11
+  activity: Patch a Proxmox node
+  target: 20 minutes per node
+  test: AT-10
+- id: TB-12
+  activity: Patch the whole production ring
+  target: Under 4 hours
+  test: AT-11
+- id: TB-13
+  activity: Critical CVE emergency patch
+  target: Applied within 72 hours of the package being available
+  test: AT-12
+- id: TB-14
+  activity: Rebuild a firewall from config
+  target: 30 minutes
+  test: AT-13
+- id: TB-15
+  activity: Rebuild identity (all FreeIPA replicas lost)
+  target: 2 hours
+  test: AT-14
+runbooks:
+- id: RB-01
+  name: Build a bare-metal Proxmox node
+  inputs: node name, role, cluster, management IP, disks, answer file path
+  outputs: a joined node in NetBox status active
+  components:
+  - BC-01
+  - BC-21
+  - BC-22
+  - BC-18
+  links:
+  - TB-01
+  - AT-01
+- id: RB-02
+  name: Create a VM from the golden template
+  inputs: vm name, zone, class, cpu, ram, disk, roles
+  outputs: running VM registered in NetBox and backup job
+  components:
+  - BC-03
+  - BC-18
+  - BC-02
+  links:
+  - TB-02
+  - AT-02
+- id: RB-03
+  name: Rebuild the golden image
+  inputs: snapshot date
+  outputs: new template ID and scan report
+  components:
+  - BC-03
+  - BC-25
+  - BC-21
+  links:
+  - TB-03
+  - AT-03
+- id: RB-04
+  name: Start a backup job and verify
+  inputs: vm id or group, namespace
+  outputs: backup ID and verify result
+  components:
+  - BC-02
+  links:
+  - TB-04
+  - AT-04
+- id: RB-05
+  name: Restore one VM
+  inputs: vm id, backup time, target node, live restore yes or no
+  outputs: running VM and a test result
+  components:
+  - BC-02
+  links:
+  - TB-06
+  - AT-05
+- id: RB-06
+  name: Restore Class A
+  inputs: site, backup time
+  outputs: all Class A VMs running
+  components:
+  - BC-02
+  - BC-18
+  links:
+  - TB-07
+  - AT-06
+- id: RB-07
+  name: Full estate rebuild
+  inputs: site, backup source (isolated PBS or tape)
+  outputs: estate running per recovery tier
+  components:
+  - All
+  links:
+  - TB-08
+  - AT-07
+- id: RB-08
+  name: Tape restore
+  inputs: cartridge label, datastore, snapshot
+  outputs: datastore populated
+  components:
+  - BC-02
+  links:
+  - TB-09
+  - AT-08
+- id: RB-09
+  name: Rebuild identity
+  inputs: which replicas are lost
+  outputs: a healthy domain
+  components:
+  - BC-05
+  - BC-07
+  - BC-06
+  links:
+  - TB-15
+  - AT-14
+- id: RB-10
+  name: Patch a ring
+  inputs: ring, snapshot date
+  outputs: patched hosts and report
+  components:
+  - BC-21
+  - BC-22
+  - BC-18
+  - BC-02
+  links:
+  - TB-10
+  - TB-12
+  - AT-09
+  - AT-11
+- id: RB-11
+  name: Patch a Proxmox node
+  inputs: node
+  outputs: patched node
+  components:
+  - BC-01
+  - BC-22
+  links:
+  - TB-11
+  - AT-10
+- id: RB-12
+  name: Emergency patch
+  inputs: CVE ID, affected packages
+  outputs: patched hosts
+  components:
+  - BC-21
+  - BC-18
+  links:
+  - TB-13
+  - AT-12
+- id: RB-13
+  name: Replace a firewall
+  inputs: boundary, which unit
+  outputs: restored pair
+  components:
+  - BC-04
+  links:
+  - TB-14
+  - AT-13
+- id: RB-14
+  name: Enact isolation level
+  inputs: L1, L2 or L3, reason, approvers
+  outputs: rule set enabled, test results
+  components:
+  - BC-04
+  - BC-18
+  - BC-23
+  links:
+  - AT-15
+- id: RB-15
+  name: Unseal OpenBao
+  inputs: custodians, share count
+  outputs: unsealed cluster
+  components:
+  - BC-07
+  links:
+  - AT-16
+- id: RB-16
+  name: Rotate time source
+  inputs: new source
+  outputs: time check results
+  components:
+  - BC-06
+  links:
+  - AT-17
+- id: RB-17
+  name: Import a release bundle
+  inputs: bundle path
+  outputs: verified, imported content
+  components:
+  - BC-33
+  - BC-20
+  - BC-21
+  links:
+  - AT-18
+- id: RB-18
+  name: Restore test (monthly)
+  inputs: random VM, target
+  outputs: restore time and checksum result
+  components:
+  - BC-02
+  links:
+  - AT-05
+tests:
+- id: AT-01
+  name: Bare-metal node install time
+  pass: Joined within 30 minutes (TB-01)
+- id: AT-02
+  name: VM clone time
+  pass: Median 5 minutes or less to login
+- id: AT-03
+  name: Golden image rebuild
+  pass: Under 60 minutes, scan with no high findings, signed
+- id: AT-04
+  name: Backup speed
+  pass: First 15 minutes or less, incremental under 2 minutes
+- id: AT-05
+  name: Single VM restore
+  pass: Running within 5 minutes, checksums match
+- id: AT-06
+  name: Class A restore
+  pass: All running in under 1 hour
+- id: AT-07
+  name: Whole estate rebuild
+  pass: Under 24 hours, FT-03 passes
+- id: AT-08
+  name: Tape restore
+  pass: Dataset reads and verifies
+- id: AT-09
+  name: VM patch
+  pass: Under 15 minutes, no alert
+- id: AT-10
+  name: Node patch
+  pass: No guest downtime beyond migration, 20 minutes per node
+- id: AT-11
+  name: Production ring
+  pass: Under 4 hours
+- id: AT-12
+  name: Emergency patch
+  pass: Applied in 72 hours or less including test
+- id: AT-13
+  name: Firewall rebuild
+  pass: Traffic passes in 30 minutes
+- id: AT-14
+  name: Identity rebuild
+  pass: Domain healthy in 2 hours
+- id: AT-15
+  name: Isolation enact
+  pass: Rule set active, flows blocked as listed, reversible only from Z8
+- id: AT-16
+  name: Seal and unseal
+  pass: Cluster active within 30 minutes
+- id: AT-17
+  name: Time failure
+  pass: Offset within 1 ms of peers
+- id: AT-18
+  name: Bundle import
+  pass: Import refused
+- id: AT-19
+  name: No outside route
+  pass: All services up, no failures from missing outside services (FT-02)
+- id: AT-20
+  name: Immutability check
+  pass: Both are refused
+proprietary:
+- id: PR-01
+  item: Proxmox VE and PBS subscription
+  need: Required for production. Optional in the lab.
+- id: PR-02
+  item: Server hardware family
+  need: Required.
+- id: PR-03
+  item: Perimeter firewall appliances
+  need: Required for the physical boundaries.
+- id: PR-04
+  item: Data diode or one-way gateway
+  need: Optional. Required where the regulator or the risk owner demands physical one-way.
+- id: PR-05
+  item: LTO tape library and media
+  need: Required for the offline copy.
+- id: PR-06
+  item: GNSS time server with holdover
+  need: Required.
+- id: PR-07
+  item: Windows Server, Active Directory and client licences
+  need: Only where the OT estate depends on Windows.
+- id: PR-08
+  item: Windows application control
+  need: Required for Windows hosts.
+- id: PR-09
+  item: Windows and server endpoint protection that works offline
+  need: Required for Windows servers.
+- id: PR-10
+  item: Windows and bare-metal image backup
+  need: Required where Windows runs on bare metal.
+- id: PR-11
+  item: Kernel live patching
+  need: Optional.
+- id: PR-12
+  item: Hardware security module
+  need: Optional.
+- id: PR-13
+  item: FIDO2 security keys
+  need: Required.
+- id: PR-14
+  item: Vendor support for open source
+  need: Optional.
