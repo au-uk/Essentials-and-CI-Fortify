@@ -1,0 +1,890 @@
+runbooks:
+- id: RB-01
+  name: Build a bare-metal Proxmox node
+  use_when: A new, replaced or rebuilt hardware node must join a Proxmox cluster.
+  run_by: Platform engineer
+  approver: Platform owner (production clusters). None for the lab and test clusters.
+  inputs: node name, role, cluster, management IP, disks, answer file path
+  outputs: a joined node in NetBox status active
+  components:
+  - BC-01
+  - BC-21
+  - BC-22
+  - BC-18
+  time_target: 30 minutes (install a bare-metal proxmox node from power on to cluster joined)
+  tests:
+  - AT-01
+  preconditions:
+  - 'The node exists in NetBox with status *planned*: serial number, BMC address, role, cluster, management address, disk
+    list.'
+  - The BMC credentials are in OpenBao (or in the sealed break-glass envelope).
+  - The installer ISO and the offline repository snapshot (BC-22) are on the build station in Z8.
+  - The cluster has enough spare capacity to lose one node (N+1) after this node joins, or this is a replacement for a failed
+    node.
+  - You know the cluster name, the two corosync addresses and the storage layout from the build specification.
+  stop_conditions:
+  - 'Quorum is lost on the cluster at any point: stop and follow section 8.1 (quorum loss) only after a second engineer joins.'
+  - 'The node has a different CPU family to the rest of the cluster and live migration is refused: stop and ask the platform
+    owner.'
+  steps:
+  - n: 1
+    do: 'Generate the answer file from NetBox: `ansible-playbook playbooks/answer-file.yml -e node=<node>`.'
+    check: A file `answer-files/<node>.toml` exists, is committed to Git, and the installer's validation command accepts it.
+  - n: 2
+    do: 'Prepare the BIOS through the BMC (Redfish): `ansible-playbook playbooks/bmc-prepare.yml -e node=<node>`.'
+    check: The report shows UEFI boot, Secure Boot on, TPM 2.0 present, virtualization on, disks in pass-through (host bus
+      adapter) mode.
+  - n: 3
+    do: 'Mount the installer ISO as virtual media (or PXE boot) and boot once: `ansible-playbook playbooks/bmc-boot.yml -e
+      node=<node>`.'
+    check: The BMC console shows the automated installer running with no prompts.
+  - n: 4
+    do: Wait for the install and the first-boot hook. Do not interrupt. Typical time is 10 to 15 minutes.
+    check: '`ssh <node>` works with your SSH-CA certificate on the management address.'
+  - n: 5
+    do: 'Run the bootstrap role: `ansible-playbook site.yml --limit <node> --tags bootstrap`.'
+    check: '`chronyc tracking` shows sync to the local time servers. `dnf`/`apt` sources point only at the local snapshot.
+      The Wazuh agent, node exporter and Fluent Bit are active.'
+  - n: 6
+    do: 'Create or join the cluster. New cluster: `pvecm create <cluster> --link0 <addr0> --link1 <addr1>`. Existing cluster:
+      `pvecm add <existing-node> --link0 <addr0> --link1 <addr1>`.'
+    check: '`pvecm status` shows *Quorate: Yes* and the expected number of votes and two active links.'
+  - n: 7
+    do: 'Create the ZFS guest pool and add the storage definition, then create replication jobs for Class A guests that should
+      land here: `pvesr create-local-job <vmid>-<n> <target-node> --schedule ''*/5''`.'
+    check: '`pvesr status` shows jobs with no errors. `zpool status` is healthy.'
+  - n: 8
+    do: Add the node to HA groups and anti-affinity rules for its role.
+    check: '`ha-manager status` lists the node as active.'
+  - n: 9
+    do: Set the node to *active* in NetBox, add it to the backup configuration export, and run a small live migration of a
+      test VM to and from the node.
+    check: Migration completes both ways. NetBox shows *active*.
+  - n: 10
+    do: Record the elapsed time from step 2 to step 6 as evidence for acceptance test AT-01.
+    check: The time is stored in `evidence/`. Target 30 minutes.
+  back_out: 'If the node fails to join or fails a check: power it off through the BMC, set NetBox to *failed*, and if it half-joined
+    run `pvecm delnode <node>` from a healthy node. Wipe the disks from the BMC before retrying. Do not leave a half-joined
+    node in the cluster.'
+  evidence: Answer file in Git, bootstrap run log, `pvecm status` output, replication status, elapsed time, NetBox change
+    record.
+- id: RB-02
+  name: Create a VM from the golden template
+  use_when: A new virtual machine is needed, or a service VM is being rebuilt.
+  run_by: Platform engineer or automation
+  approver: None for Z7 test. Platform owner for production zones.
+  inputs: vm name, zone, class, cpu, ram, disk, roles
+  outputs: running VM registered in NetBox and backup job
+  components:
+  - BC-03
+  - BC-18
+  - BC-02
+  time_target: 5 minutes to login, 10 minutes to service ready (create a new vm from the golden template)
+  tests:
+  - AT-02
+  preconditions:
+  - The VM exists in NetBox with name, zone, class (A, B, C), CPU, memory, disk, address and roles.
+  - The current golden template ID is recorded in `images/current` (see RB-03).
+  - The target cluster has the memory and storage space.
+  - Firewall rules for the new address are in Git and applied (only for zones that have a rule set per host).
+  stop_conditions: []
+  steps:
+  - n: 1
+    do: 'Pick the template and the target node: the least loaded node in the cluster that does not already hold the VM''s
+      pair partner.'
+    check: '`pvesh get /cluster/resources --type vm` shows no partner VM on the chosen node.'
+  - n: 2
+    do: 'Clone: `qm clone <template-id> <vmid> --name <name> --full 1 --storage vmpool --target <node>`.'
+    check: '`qm status <vmid>` shows *stopped*. The disk exists.'
+  - n: 3
+    do: 'Set resources and identity: `qm set <vmid> --cores <n> --memory <mb> --ciuser admin --ipconfig0 ip=<addr>/24,gw=<gw>
+      --nameserver <ipa-dns> --sshkeys <ssh-ca-pub-or-break-glass>`; then `qm resize <vmid> scsi0 <size>`.'
+    check: '`qm config <vmid>` shows the values.'
+  - n: 4
+    do: 'Add the VM to HA if Class A or B: `ha-manager add vm:<vmid> --group <group> --state started`. For Class A, create
+      a replication job to a second node.'
+    check: '`ha-manager status` shows the VM. `pvesr status` shows the job.'
+  - n: 5
+    do: 'Start and wait for SSH: `qm start <vmid>`.'
+    check: '`ssh <name>` works within 5 minutes.'
+  - n: 6
+    do: 'Run the roles for this VM: `ansible-playbook site.yml --limit <name>`.'
+    check: The run ends with no failed tasks. `systemctl --failed` is empty on the VM.
+  - n: 7
+    do: Enrol with FreeIPA, Wazuh and Prometheus (part of the base role). Add the VM to the backup job for its class (RB-04).
+    check: '`ipa host-show <name>` succeeds. Wazuh shows the agent active. Prometheus target is up.'
+  - n: 8
+    do: Run the first backup now and confirm it.
+    check: A snapshot appears in the primary PBS datastore.
+  - n: 9
+    do: Set NetBox status to *active*.
+    check: NetBox shows *active* with the Proxmox VM ID.
+  back_out: 'Stop the VM, remove it from HA and backup jobs, destroy it with `qm destroy <vmid> --purge`, set NetBox to *decommissioned*.
+    A new VM is cheap: rebuild rather than repair.'
+  evidence: Ansible run log, `qm config` output, first backup ID, NetBox record, clone time (for AT-02).
+- id: RB-03
+  name: Rebuild the golden image
+  use_when: Monthly after the new repository snapshot is imported, and on demand after an emergency patch.
+  run_by: Platform engineer
+  approver: Security lead signs the image release.
+  inputs: snapshot date
+  outputs: new template ID and scan report
+  components:
+  - BC-03
+  - BC-25
+  - BC-21
+  time_target: 60 minutes (rebuild golden image)
+  tests:
+  - AT-03
+  preconditions:
+  - The new dated repository snapshot is imported and signed (RB-17).
+  - The build VM in Z7 can reach only the local snapshot.
+  - The official AlmaLinux 10 GenericCloud image and its checksum and signature are on the media station bundle.
+  stop_conditions:
+  - 'Any high or critical finding in the scan: stop and ask the security lead for an exception or a fix.'
+  steps:
+  - n: 1
+    do: 'Check the signature and checksum of the base image: `sha256sum -c` and the signature check on the checksum file.'
+    check: Both pass. If either fails, stop.
+  - n: 2
+    do: Copy the base image, then boot it in the build VM with the snapshot as the only repository (`ansible-playbook images/build.yml
+      -e snapshot=<date>`).
+    check: The VM boots and cloud-init completes.
+  - n: 3
+    do: 'Apply the hardening role: SELinux enforcing, security profile from SCAP Security Guide, auditd rules, nftables default
+      deny, sshd certificates only, chrony to local servers, Podman and Quadlet, node exporter, Fluent Bit, Wazuh agent (not
+      enrolled), guest agent.'
+    check: The play ends with no failed tasks.
+  - n: 4
+    do: 'Remove machine identity: truncate `/etc/machine-id`, delete SSH host keys and cloud-init state (`cloud-init clean
+      --logs`), clear logs and shell history.'
+    check: '`/etc/machine-id` is empty. No host keys exist.'
+  - n: 5
+    do: 'Scan: run the OpenSCAP profile and a vulnerability scan against the snapshot package list.'
+    check: No high or critical findings. The report is saved.
+  - n: 6
+    do: Shut down and convert to qcow2 (`qemu-img convert -O qcow2 -c`), compute SHA-256 and sign the checksum with the pipeline
+      key.
+    check: Signature verifies with the public key.
+  - n: 7
+    do: Test boot a clone in Z7 and run the smoke test (boot, cloud-init, SSH, enrolment, one Quadlet container).
+    check: Smoke test passes.
+  - n: 8
+    do: Import to every cluster as a template (`qm importdisk`, `qm template`). Keep the previous two templates. Write the
+      new ID to `images/current` in Git.
+    check: Each cluster lists the new template. Git shows the change.
+  - n: 9
+    do: Record the build time as evidence for AT-03.
+    check: Target 60 minutes.
+  back_out: Do not publish `images/current`. Keep using the previous template. Destroy the failed build VM.
+  evidence: Build log, OpenSCAP report, vulnerability report, checksum and signature, smoke test result, template IDs.
+- id: RB-04
+  name: Start a backup job and verify
+  use_when: Before a risky change, when a new VM is added, to check a failed backup, or at scheduled times.
+  run_by: Platform engineer or automation
+  approver: None.
+  inputs: vm id or group, namespace
+  outputs: backup ID and verify result
+  components:
+  - BC-02
+  time_target: 15 minutes (full backup of a 100 gb vm, first run)
+  tests:
+  - AT-04
+  preconditions:
+  - The PBS primary datastore has free space (more than 20 per cent).
+  - The backup network is up.
+  - The VM or group is in the backup configuration.
+  stop_conditions:
+  - 'The datastore is more than 90 per cent full: stop new jobs, free space by running prune and garbage collection per policy,
+    and ask the platform owner.'
+  steps:
+  - n: 1
+    do: 'Start the job: `vzdump <vmid> --storage pbs-primary --mode snapshot` (or select the group in the web interface).'
+    check: The job ends with *OK*. For a running VM the guest agent freezes the file system briefly.
+  - n: 2
+    do: 'List the new snapshot: `proxmox-backup-client snapshot list --repository <user>@pbs!<token>@<pbs>:<store>`.'
+    check: The snapshot time is within the last minutes.
+  - n: 3
+    do: 'Verify it: run a verify job on the datastore or on the namespace (`proxmox-backup-manager verify <store>`).'
+    check: Verify state is *ok* for the snapshot.
+  - n: 4
+    do: Check the sync to the isolated PBS on the next pull (the isolated PBS pulls; you do not push).
+    check: On the isolated PBS the snapshot appears at the next pull. Alert if the pull is older than 4 hours.
+  - n: 5
+    do: Record the backup duration and size for the capacity report.
+    check: Values are in `evidence/backup/`.
+  back_out: A failed backup is not rolled back. Fix the cause (space, network, guest agent), then run again. If a backup repeatedly
+    fails for one VM, take a VM snapshot as a stop-gap and raise a ticket.
+  evidence: Job log, snapshot ID, verify result, duration and size (for AT-04).
+- id: RB-05
+  name: Restore one VM
+  use_when: A VM is lost, corrupted or must be returned to an earlier state.
+  run_by: Platform engineer
+  approver: Platform owner for production VMs. If compromise is suspected, the incident lead as well.
+  inputs: vm id, backup time, target node, live restore yes or no
+  outputs: running VM and a test result
+  components:
+  - BC-02
+  time_target: Under 5 minutes to running, 20 minutes to complete (restore a 100 gb vm and start it)
+  tests:
+  - AT-05
+  preconditions:
+  - You know the VM ID, the backup time to use and whether to restore under a new name (always do this if compromise is suspected).
+  - The target node has space.
+  - 'If the VM is Class A, check the replica on the second node first: a replica may be quicker (start it with `ha-manager`).'
+  stop_conditions:
+  - 'Restore reads from the primary PBS and the primary PBS is suspect: use the isolated PBS (HN-C) or tape (RB-08) instead.'
+  steps:
+  - n: 1
+    do: 'Find the snapshot: `proxmox-backup-client snapshot list` for the VM, or the PBS web interface.'
+    check: You can see the time and the verify state *ok*. Choose the latest verified snapshot before the incident.
+  - n: 2
+    do: 'Restore with live restore: `qmrestore pbs-primary:backup/vm/<vmid>/<time> <newvmid> --live-restore 1 --storage vmpool`.
+      For a suspected compromise, add `--unique 1` and keep the network disconnected (`qm set <newvmid> --net0 ...,link_down=1`).'
+    check: The VM starts within 5 minutes. Data streams in the background.
+  - n: 3
+    do: Wait for the live restore to finish.
+    check: The task ends with *OK*. For a 100 GB VM expect about 20 minutes.
+  - n: 4
+    do: 'Check the application: service health, a test login, a data sample, log lines with no errors.'
+    check: The application checks in the component page (build specification section 16.3) pass.
+  - n: 5
+    do: If the VM is a database server, check consistency with the application's own tool.
+    check: 'No errors. Do not use live restore for databases that time out on slow first reads: restore fully first.'
+  - n: 6
+    do: Reconnect the network or switch the name and address to the restored VM; stop and remove the old VM only when the
+      restored one is confirmed.
+    check: Clients work. Prometheus and Wazuh show the restored VM.
+  - n: 7
+    do: Add the restored VM to HA, replication and backup jobs.
+    check: '`ha-manager status` lists it. First backup is verified.'
+  - n: 8
+    do: Record the restore time for AT-05.
+    check: Target 5 minutes to running.
+  back_out: If the restored VM is wrong, destroy it and restore an earlier snapshot. The old VM is untouched until step 6.
+  evidence: Restore task log, snapshot time used, application check results, times.
+- id: RB-06
+  name: Restore Class A
+  use_when: A cluster, host or storage failure has taken out several Class A VMs.
+  run_by: Platform engineer, with a second engineer
+  approver: Incident lead.
+  inputs: site, backup time
+  outputs: all Class A VMs running
+  components:
+  - BC-02
+  - BC-18
+  time_target: Under 1 hour to running (restore the full class a set (about 14 vms))
+  tests:
+  - AT-06
+  preconditions:
+  - The cluster hardware is healthy, or has been rebuilt (RB-01).
+  - The isolated PBS or primary PBS is reachable.
+  - NetBox, or its printed export, is available to read the dependency order.
+  - The incident lead has said whether compromise is suspected (decides the backup source and the network state).
+  stop_conditions:
+  - 'More than one engineer is not available: do not start the parallel restores. Do identity and time first and wait.'
+  steps:
+  - n: 1
+    do: 'Declare the restore: open the record, note the time, assign a scribe.'
+    check: Record exists.
+  - n: 2
+    do: 'List Class A VMs and their order from NetBox: `ansible-inventory --graph class_a` (or the printed export).'
+    check: 'You have the order: time and identity first, then secrets, registers, registry, gateway, collectors.'
+  - n: 3
+    do: 'Restore time services: the chrony servers are hardware or small VMs. Check them (`chronyc tracking`). Restore if
+      needed with RB-05.'
+    check: Offset under 1 ms with a good source.
+  - n: 4
+    do: Restore identity and secrets with RB-09 and RB-15, in that order if both are lost.
+    check: FreeIPA answers; OpenBao is unsealed.
+  - n: 5
+    do: Restore the rest of Class A in parallel groups of at most four with RB-05, using live restore.
+    check: Each VM passes its application check.
+  - n: 6
+    do: Check HA and replication are active for all restored VMs.
+    check: '`ha-manager status` and `pvesr status` clean.'
+  - n: 7
+    do: 'Check monitoring and evidence: Prometheus targets up, Wazuh agents connected, evidence ingestion lag under 60 seconds.'
+    check: Alerts clear.
+  - n: 8
+    do: Hand over to RB-07 for Class B and C, or close the record.
+    check: Record updated with times.
+  back_out: Each VM restore is independent; see RB-05 back-out. Do not restore a VM onto a node that failed until it is rebuilt.
+  evidence: Restore order list, per-VM times, application checks, total time (for AT-06). Target under 1 hour to running.
+- id: RB-07
+  name: Full estate rebuild
+  use_when: The estate (or a whole site) must be rebuilt from bare metal.
+  run_by: Platform team with a second pair of hands; incident lead in charge
+  approver: Incident lead and executive sponsor.
+  inputs: site, backup source (isolated PBS or tape)
+  outputs: estate running per recovery tier
+  components:
+  - All
+  time_target: Under 24 hours (restore the whole estate (about 40 vms) onto rebuilt hardware)
+  tests:
+  - AT-07
+  preconditions:
+  - 'The break-glass pack for the site is on hand: printed runbooks, drawings, contacts, addresses, answer files, firewall
+    `config.xml`, unseal shares (custodians present), PBS keys.'
+  - Hardware is present, powered and cabled.
+  - Isolation level and network state are decided by the incident lead.
+  - 'The backup source is chosen: isolated PBS first, tape only if the isolated PBS is lost.'
+  stop_conditions:
+  - 'Compromise is suspected and the backup date is uncertain: do not restore beyond R1 until the incident lead has chosen
+    a known-good snapshot date.'
+  steps:
+  - n: 1
+    do: 'Open the record and start the clock. Assign roles: incident lead, platform lead, network lead, identity lead, scribe.'
+    check: Roles named in the record.
+  - n: 2
+    do: 'R0: rebuild the firewalls (RB-13) and confirm the switch configuration.'
+    check: Zone traffic is controlled. Default deny is in place.
+  - n: 3
+    do: 'R0: rebuild hardware nodes in parallel with RB-01 (several engineers, one node each). Rebuild PBS primary first if
+      it is lost.'
+    check: All nodes joined. PBS reachable.
+  - n: 4
+    do: 'R0: bring the isolated PBS (HN-C) online as a read source on its separate network. If lost, load tape (RB-08).'
+    check: Datastore readable.
+  - n: 5
+    do: 'R1: restore time (RB-16 check), secrets (RB-15) and identity (RB-09).'
+    check: Time, vault and identity healthy.
+  - n: 6
+    do: 'R2: restore NetBox, the registry, the repository server and the backup tooling with RB-05.'
+    check: Registers readable. Registry serves images.
+  - n: 7
+    do: 'R3: restore the gateway, detection, monitoring and automation with RB-06 style batches.'
+    check: Wazuh, Prometheus and the runner work.
+  - n: 8
+    do: 'R4: restore Class B then C.'
+    check: Services pass their checks.
+  - n: 9
+    do: 'Check isolation: confirm the firewall rule set matches the level the incident lead set (RB-14 check).'
+    check: Flow test shows the permitted flows only.
+  - n: 10
+    do: Run the post-rebuild checks (acceptance tests AT-06, AT-19 smoke) and sign off tier by tier.
+    check: All tiers signed.
+  - n: 11
+    do: Record total time for AT-07. Target under 24 hours.
+    check: Time recorded.
+  back_out: Each tier is gated. If a tier fails its checks, stay in that tier. Never restore a higher tier on a failed lower
+    one.
+  evidence: Per-tier start and end times, restore logs, checks, who signed, decisions and exceptions.
+- id: RB-08
+  name: Tape restore
+  use_when: The isolated PBS and primary PBS are lost, or a tape copy must be read (annual test or evidence retrieval).
+  run_by: Platform engineer and backup custodian
+  approver: Platform owner. Incident lead if live incident.
+  inputs: cartridge label, datastore, snapshot
+  outputs: datastore populated
+  components:
+  - BC-02
+  time_target: 'About 360 MB/s native (K): 1 TB in about 50 minutes after the cartridge is loaded (restore from lto tape)'
+  tests:
+  - AT-08
+  preconditions:
+  - The cartridge label and media set are known from the tape inventory (NetBox and the printed index).
+  - A working tape drive and a PBS host (HN-C or a rebuilt PBS) are available.
+  - The datastore to restore into exists and has enough space.
+  - The tape encryption key is available from the sealed envelope or OpenBao.
+  stop_conditions: []
+  steps:
+  - n: 1
+    do: 'Retrieve the cartridges from the safe: two people sign the log.'
+    check: Labels match the index.
+  - n: 2
+    do: 'Load the first cartridge: `proxmox-tape load-media <label>` (or use the library controls in the web interface).'
+    check: The drive reports the correct label.
+  - n: 3
+    do: 'Restore the media set into the datastore: `proxmox-tape restore <media-set-uuid> <store>` (confirm syntax at time
+      of deployment).'
+    check: The task runs and requests further cartridges as needed.
+  - n: 4
+    do: Load further cartridges when asked.
+    check: Task continues with no errors.
+  - n: 5
+    do: Run a verify job on the restored data.
+    check: Verify *ok*.
+  - n: 6
+    do: Restore one VM from the result as a test (RB-05 with a new VM ID).
+    check: The VM starts and passes its check.
+  - n: 7
+    do: Return cartridges to the safe. Log the return.
+    check: Log signed.
+  back_out: Tape is read-only for restore. If a cartridge fails to read, load the next copy (there should be two sets). Do
+    not erase or overwrite any cartridge during an incident.
+  evidence: Cartridge log with signatures, restore task log, verify result, test restore, read speed (for AT-08).
+- id: RB-09
+  name: Rebuild identity
+  use_when: One or more FreeIPA servers are lost or corrupt, or the domain must be rebuilt.
+  run_by: Identity engineer
+  approver: Identity lead and incident lead.
+  inputs: which replicas are lost
+  outputs: a healthy domain
+  components:
+  - BC-05
+  - BC-07
+  - BC-06
+  time_target: 2 hours (rebuild identity (all freeipa replicas lost))
+  tests:
+  - AT-14
+  preconditions:
+  - 'You know which of the replicas still exist: two per site plus one in the isolated enclave.'
+  - The latest `ipa-backup` files are in the PBS or restic repository.
+  - Time is correct (RB-16).
+  - The offline root CA key is available if the intermediate CA must be re-issued.
+  stop_conditions:
+  - 'Replication is half-broken and two replicas disagree: stop and choose the replica with the newest verified state.'
+  steps:
+  - n: 1
+    do: 'Check what is left: `ipa-replica-manage list` on a surviving server, or `ipactl status` on each.'
+    check: You know the healthy replicas.
+  - n: 2
+    do: 'If at least one healthy replica exists: remove failed servers with `ipa server-del <fqdn> --force`, create a new
+      VM (RB-02) and run `ipa-replica-install --setup-dns --setup-ca` (join as a replica).'
+    check: '`ipa-replica-manage list` shows the new replica and replication is active.'
+  - n: 3
+    do: 'Check replication: `ipa-healthcheck` and compare `ipa user-find --sizelimit=0` counts between servers.'
+    check: Counts match. Healthcheck has no errors.
+  - n: 4
+    do: 'If no healthy replica exists: promote the isolated-enclave replica if it is intact (rebuild others from it). Otherwise
+      restore the last `ipa-backup` onto a fresh VM with `ipa-restore`.'
+    check: '`ipactl status` shows all services running.'
+  - n: 5
+    do: 'If the CA must be rebuilt: sign a new intermediate with the offline root, install it (`ipa-cacert-manage install`
+      and renew) and reissue host certificates.'
+    check: Certificates validate. Wazuh and Prometheus connect.
+  - n: 6
+    do: Re-enrol hosts that lost trust (`ipa-client-install --force-join` through the automation).
+    check: Hosts can log in with a Kerberos ticket.
+  - n: 7
+    do: Test login with a passkey user and a break-glass user.
+    check: Both succeed.
+  - n: 8
+    do: Record the time for AT-14.
+    check: Target 2 hours.
+  back_out: Do not delete the surviving replica until the new one is healthy. If the restore is wrong, destroy the new VM
+    and start from the last intact replica.
+  evidence: Replica list before and after, healthcheck output, certificate list, login tests.
+- id: RB-10
+  name: Patch a ring
+  use_when: Monthly patch cycle, or any planned ring-by-ring update.
+  run_by: Platform engineer (automation runs the steps); second engineer for ring2
+  approver: Platform owner for ring1 and ring2. Change record for ring2.
+  inputs: ring, snapshot date
+  outputs: patched hosts and report
+  components:
+  - BC-21
+  - BC-22
+  - BC-18
+  - BC-02
+  time_target: Under 15 minutes including backup (patch one vm through a ring); Under 4 hours (patch the whole production
+    ring)
+  tests:
+  - AT-09
+  - AT-11
+  preconditions:
+  - The snapshot for this cycle is imported, signed and listed (RB-17).
+  - The golden image for this snapshot is built (RB-03) and passed ring0 tests.
+  - A backup of every host in the ring was taken in the last 24 hours and verified (RB-04).
+  - No incident is in progress and no isolation level above L0 is set.
+  - A maintenance notice is sent to operations.
+  stop_conditions:
+  - 'Two members of the same pair fail to come back: stop the ring. Do not continue until one is healthy.'
+  steps:
+  - n: 1
+    do: 'Select the ring and the snapshot: edit `repos/rings.yml` with the dated directory for the ring.'
+    check: The link for the ring points to the snapshot (`ls -l repos/ring<n>`).
+  - n: 2
+    do: Take a fresh backup of each host in the ring (RB-04) and wait for it.
+    check: Each host has a verified snapshot from the last hour.
+  - n: 3
+    do: 'Patch pairs and clusters one member at a time: `ansible-playbook patch.yml -e ring=<n> --forks <limit>`. The play
+      runs `dnf -y update`, restarts services as needed and reboots when `needs-restarting -r` says so.'
+    check: No failed tasks. Each member returns before the next starts.
+  - n: 4
+    do: 'Run the post-patch checks: snapshot date on every host, service health, backups and verify, time offset, FreeIPA
+      replication, OpenBao unsealed, Wazuh agents, evidence lag.'
+    check: All checks pass. Prometheus shows no new critical alert for 30 minutes.
+  - n: 5
+    do: 'Soak: ring0 one working day, ring1 three working days before promoting. Watch alerts and logs.'
+    check: No regressions.
+  - n: 6
+    do: 'Promote: move the next ring''s link to the same snapshot and repeat. Production nodes follow RB-11.'
+    check: Next ring starts.
+  - n: 7
+    do: 'When ring2 is done, write the report: hosts patched, exceptions, time taken.'
+    check: Report in `evidence/patching/`. Target under 4 hours for ring2 (AT-11).
+  back_out: 'Roll back with the backup or VM snapshot: restore the host (RB-05) and move the ring link back to the previous
+    snapshot. Hold the cycle and ask the platform owner.'
+  evidence: Ring link history, patch run logs, check results, exceptions register entries, time.
+- id: RB-11
+  name: Patch a Proxmox node
+  use_when: Applying updates to Proxmox VE and PBS nodes.
+  run_by: Platform engineer
+  approver: Platform owner.
+  inputs: node
+  outputs: patched node
+  components:
+  - BC-01
+  - BC-22
+  time_target: 20 minutes per node (patch a proxmox node)
+  tests:
+  - AT-10
+  preconditions:
+  - The cluster is quorate with all nodes up.
+  - A verified backup of every Class A and B guest exists.
+  - The Proxmox mirror snapshot for this cycle is imported (RB-17) and the node's repository points at it.
+  - Spare capacity exists to run all guests on N-1 nodes.
+  stop_conditions:
+  - 'Quorum is lost or a second node fails during the cycle: stop all patching and call the platform owner. Follow section
+    8.1 (quorum loss).'
+  steps:
+  - n: 1
+    do: Choose the first node (the isolated PBS first for a PBS cycle, then PBS primary).
+    check: Chosen. No other node is in maintenance.
+  - n: 2
+    do: 'Put the node in maintenance and move guests: `ha-manager crm-command node-maintenance enable <node>`; check migration.'
+    check: All guests run on other nodes. For non-HA guests use `qm migrate <vmid> <target> --online`.
+  - n: 3
+    do: 'Update: `apt update && apt full-upgrade` against the local mirror.'
+    check: No errors. Note any kernel change.
+  - n: 4
+    do: Reboot if the kernel or core packages changed.
+    check: The node returns within about 5 minutes and rejoins the cluster.
+  - n: 5
+    do: 'Check: `pvecm status` quorate, `zpool status` healthy, `pvesr status` clean, `systemctl --failed` empty.'
+    check: All clean.
+  - n: 6
+    do: 'Leave maintenance: `ha-manager crm-command node-maintenance disable <node>` and allow guests to return.'
+    check: Guests are balanced again.
+  - n: 7
+    do: Wait 10 minutes, then repeat for the next node.
+    check: One node at a time. About 20 minutes per node.
+  - n: 8
+    do: 'For PBS: confirm no backup or verify job is running before updating, update, reboot, and run a test backup afterwards.'
+    check: Test backup verifies.
+  back_out: If a node fails to boot the new kernel, select the previous kernel from the boot menu and pin it with `proxmox-boot-tool
+    kernel pin <version>` (confirm at time of deployment). Stop the cycle and report.
+  evidence: Per-node times, kernel versions, check outputs.
+- id: RB-12
+  name: Emergency patch
+  use_when: A critical vulnerability must be fixed outside the monthly cycle.
+  run_by: Platform engineer and security lead
+  approver: Security lead and platform owner.
+  inputs: CVE ID, affected packages
+  outputs: patched hosts
+  components:
+  - BC-21
+  - BC-18
+  time_target: Applied within 72 hours of the package being available (critical cve emergency patch)
+  tests:
+  - AT-12
+  preconditions:
+  - The advisory, affected package and fixed version are recorded.
+  - The fixed package is available on the media station (outside access) or in an imported bundle.
+  - A decision is recorded on whether any mitigation can apply first (for example, a firewall rule).
+  stop_conditions: []
+  steps:
+  - n: 1
+    do: Record the advisory (ID, severity, affected hosts from the package inventory in Wazuh or `dnf list --installed`).
+    check: Affected hosts listed.
+  - n: 2
+    do: Apply a temporary mitigation if one exists (firewall rule, service stop, configuration change) through Git.
+    check: Mitigation active and tested.
+  - n: 3
+    do: Fetch the fixed package at the media station, make an emergency snapshot, scan and sign it (use steps 1 and 2 of RB-17).
+    check: A signed bundle exists.
+  - n: 4
+    do: Import to staging (RB-17) and create an emergency snapshot directory named `<date>-emergency`.
+    check: Snapshot listed and signed.
+  - n: 5
+    do: Run ring0 and ring1 in one go with RB-10 (soak shortened to 2 hours with checks).
+    check: Checks pass.
+  - n: 6
+    do: Run ring2 with RB-10 (rolling).
+    check: Checks pass.
+  - n: 7
+    do: Rebuild the golden image with the emergency snapshot (RB-03) so new VMs are fixed.
+    check: New template listed.
+  - n: 8
+    do: Close the record and record the elapsed time for AT-12. Target 72 hours from package availability.
+    check: Evidence stored.
+  back_out: Same as RB-10. Remove the temporary mitigation only after the fix is confirmed.
+  evidence: Advisory, mitigation, bundle manifest, patch logs, vulnerability scan after the fix, times.
+- id: RB-13
+  name: Replace a firewall
+  use_when: A firewall unit has failed, is being upgraded, or the configuration must be restored.
+  run_by: Network engineer
+  approver: Network lead. Security lead for rule changes.
+  inputs: boundary, which unit
+  outputs: restored pair
+  components:
+  - BC-04
+  time_target: 30 minutes (rebuild a firewall from config)
+  tests:
+  - AT-13
+  preconditions:
+  - The failed unit is identified. The other unit of the pair is carrying traffic (or traffic is already down).
+  - The latest `config.xml` for that boundary is in Git and on the backup.
+  - A pre-staged spare appliance with the same interface count is available.
+  - Console cable and BMC or serial access are available.
+  stop_conditions:
+  - 'Both units of a boundary are down: that boundary is open or closed depending on cabling. Do not bypass the firewall.
+    Declare the incident and apply isolation (RB-14).'
+  steps:
+  - n: 1
+    do: 'Confirm the surviving unit''s state: CARP shows MASTER and traffic flows.'
+    check: Traffic passes (or you know the extent of the outage).
+  - n: 2
+    do: Install the pinned OPNsense version on the spare from USB or the local mirror and set the management address.
+    check: Spare boots and answers on the management network.
+  - n: 3
+    do: 'Restore the configuration: upload `config.xml` from Git (web interface *System, Configuration, Backups*, or the automation
+      role).'
+    check: Interfaces, rules, CARP and certificates load.
+  - n: 4
+    do: Check interface mapping against the cable register in NetBox. Correct port names if hardware differs.
+    check: Every interface shows link and the right address.
+  - n: 5
+    do: 'Join the pair: set CARP to backup, synchronise state, then check `pfctl` rules count matches the master.'
+    check: Pair shows MASTER and BACKUP and sync is OK.
+  - n: 6
+    do: 'Test: planned flows pass, default deny works (one blocked test), management access from Z8 only.'
+    check: Flow test report is clean.
+  - n: 7
+    do: Fail over to the new unit and back once in a window (or do this on the spare before the real swap for an upgrade).
+    check: Failover completes within seconds with no session loss that matters.
+  - n: 8
+    do: Record the time and update the asset record.
+    check: Target 30 minutes for AT-13.
+  back_out: If the new unit misbehaves, leave the surviving unit as master and do not fail over. Re-image the spare.
+  evidence: Config version, interface mapping, flow test report, failover test, time.
+- id: RB-14
+  name: Enact isolation level
+  use_when: Threat or incident requires cutting network paths into or out of the vital estate.
+  run_by: Network engineer (enacts); incident lead (decides)
+  approver: Incident lead. Two people for L3. Notify the operations lead.
+  inputs: L1, L2 or L3, reason, approvers
+  outputs: rule set enabled, test results
+  components:
+  - BC-04
+  - BC-18
+  - BC-23
+  time_target: Not timed (done as needed)
+  tests:
+  - AT-15
+  preconditions:
+  - The isolation level, reason and expiry review time are recorded.
+  - The decision is made by the person with decision authority named in the escalation table (section 3).
+  - The rule sets for L1, L2 and L3 exist in Git, disabled, and were tested in the last quarter.
+  - The hold flag in the automation is set so that no ordinary changes run during isolation.
+  stop_conditions:
+  - 'The isolation point cannot be changed from Z8 only, or a path remains that was not on the register: record it and treat
+    it as a finding, then close it before relying on the isolation.'
+  steps:
+  - n: 1
+    do: 'Record the decision: level, reason, time, approvers. Set the hold flag: `ansible-playbook playbooks/hold.yml -e state=on`.'
+    check: The hold flag is shown on the dashboard.
+  - n: 2
+    do: 'L1 (target 5 minutes): enable the L1 rule set to cut remote access and third-party paths. `ansible-playbook playbooks/isolate.yml
+      -e level=L1`. Suspend all time-bound access grants and disconnect active sessions on the gateway.'
+    check: No remote gateway sessions. Third-party paths show no traffic.
+  - n: 3
+    do: 'L2 (target 30 minutes): add the L2 rule set to cut corporate IT paths and the supply-chain import path. `-e level=L2`.'
+    check: Corporate paths and import path closed. Only the one-way evidence path remains outward.
+  - n: 4
+    do: 'L3 (target 60 minutes): add the L3 rule set to cut everything except local operation and the one-way evidence path.
+      Disconnect physical links where the plan requires (labelled cables). `-e level=L3`.'
+    check: Flow test shows only local flows.
+  - n: 5
+    do: 'Check from both sides of each boundary: run the flow test `ansible-playbook tests/flows.yml -e level=<level>` and
+      read the sensor boundary counters.'
+    check: No unexpected flows. Results saved.
+  - n: 6
+    do: Confirm the isolation points can be changed only from Z8 (try a change from outside as a test).
+    check: The test change is refused.
+  - n: 7
+    do: 'Switch the operators to degraded procedures (printed packs, radio or telephone). Confirm local services work: time,
+      identity, registers, logging, backups.'
+    check: Local services pass their health checks.
+  - n: 8
+    do: Start the review timer. Set the review time for the incident lead.
+    check: Timer on dashboard.
+  back_out: 'To release: do the reverse in order L3, L2, L1 only after threat hunting says it is safe, with the incident lead''s
+    written approval, two people, flow tests after each step. Never release by editing a rule by hand.'
+  evidence: Decision record, rule set versions, flow test results, timestamps of each level (for AT-15), release record.
+- id: RB-15
+  name: Unseal OpenBao
+  use_when: OpenBao has sealed, been restored from a snapshot, or must be rebuilt.
+  run_by: Two key custodians and a platform engineer
+  approver: Security lead.
+  inputs: custodians, share count
+  outputs: unsealed cluster
+  components:
+  - BC-07
+  time_target: Not timed (done as needed)
+  tests:
+  - AT-16
+  preconditions:
+  - At least three of the five key custodians are present with their shares.
+  - You know whether this is an unseal of existing members or a restore onto a new cluster.
+  - Time is correct (RB-16).
+  - The sealed envelopes are intact and recorded.
+  stop_conditions:
+  - 'A share is lost or damaged: record it. The security lead decides whether to re-key.'
+  steps:
+  - n: 1
+    do: 'Check the state of each member: `bao status`.'
+    check: You know which members are sealed and which is leader.
+  - n: 2
+    do: 'Unseal each member in turn: each custodian enters their share with `bao operator unseal` (the share is never written
+      down or spoken aloud). Repeat for all members.'
+    check: '`bao status` shows *Sealed: false* on each.'
+  - n: 3
+    do: 'Check the cluster: `bao operator raft list-peers`.'
+    check: Three voters, one leader.
+  - n: 4
+    do: If the data is lost, create a new cluster, initialise (`bao operator init -key-shares=5 -key-threshold=3`), restore
+      the snapshot (`bao operator raft snapshot restore -force <file>`) and unseal with the original shares.
+    check: The cluster reads existing secrets and the SSH CA signs a test certificate.
+  - n: 5
+    do: 'Check SSH CA signing and PKI: sign a test certificate and log in with it.'
+    check: Login works.
+  - n: 6
+    do: Check audit logging reaches Z4 and Z2.
+    check: Entries visible.
+  - n: 7
+    do: Return shares to envelopes. Seal envelopes. Log custodians and time.
+    check: Log signed.
+  back_out: If three shares do not work, stop. Use the second set held at the other site. Do not re-initialise a cluster that
+    still has data unless the security lead says so in writing.
+  evidence: Custodian log, member status, peer list, test certificate, time (AT-16 target 30 minutes).
+- id: RB-16
+  name: Rotate time source
+  use_when: Time source fails, is replaced, or drift alarms fire.
+  run_by: Platform engineer
+  approver: None for checks. Platform owner to change sources.
+  inputs: new source
+  outputs: time check results
+  components:
+  - BC-06
+  time_target: Not timed (done as needed)
+  tests:
+  - AT-17
+  preconditions:
+  - You know whether the GNSS signal, the receiver, the server or the network is at fault.
+  - Both time servers are known and their status is visible.
+  - Do not step the clocks of all hosts at once.
+  stop_conditions: []
+  steps:
+  - n: 1
+    do: 'Check the servers: `chronyc tracking` and `chronyc sources -v` on each time server and on two client hosts.'
+    check: You see reference, stratum and offset.
+  - n: 2
+    do: 'Check the receiver: signal, PPS and antenna status on the receiver interface.'
+    check: Know if the GNSS is the fault.
+  - n: 3
+    do: 'If GNSS is lost: let the servers run in holdover. Confirm holdover drift is inside budget and record start time.'
+    check: Offset stays within 1 ms of the peer server.
+  - n: 4
+    do: 'If a source must be replaced: add the new source in the chrony configuration in Git (`server <ip> iburst` or the
+      PPS refclock), deploy, and check `chronyc sources`.'
+    check: New source selected (marked with `*`).
+  - n: 5
+    do: 'Step clients only if offset is above 1 second: `chronyc makestep` on one host at a time, starting with identity servers.'
+    check: Kerberos logins still work.
+  - n: 6
+    do: Confirm certificates, logs and Kerberos remain valid after the change.
+    check: No time-related alarms.
+  - n: 7
+    do: Record outcome and time (AT-17).
+    check: Evidence stored.
+  back_out: Remove the new source from Git and redeploy. Do not step clocks backwards on hosts that hold databases without
+    a plan.
+  evidence: Source list before and after, offset readings, holdover start and end.
+- id: RB-17
+  name: Import a release bundle
+  use_when: New software, images, firmware or repository snapshots must enter the vital estate.
+  run_by: Release engineer (Z7 and media station) and import operator (Z3)
+  approver: Security lead approves every bundle. Platform owner for production import.
+  inputs: bundle path
+  outputs: verified, imported content
+  components:
+  - BC-33
+  - BC-20
+  - BC-21
+  time_target: Not timed (done as needed)
+  tests:
+  - AT-18
+  preconditions:
+  - The bundle was made at the media station or in Z7 and carries a manifest of SHA-256 hashes, an SBOM and a signature.
+  - Removable media is new or wiped and write-protected for the import.
+  - The import host in Z3 has no route outward and a current copy of the signing public key.
+  - The change record names the reason and the approver.
+  stop_conditions:
+  - 'A hash or signature fails: stop. Treat as a possible compromise of the media path and tell the security lead.'
+  steps:
+  - n: 1
+    do: 'At the media station: fetch from the vendors or mirrors, scan with Trivy and grype, create the manifest and sign
+      with minisign (`minisign -Sm manifest`).'
+    check: The bundle contains manifest, signature and SBOM.
+  - n: 2
+    do: Copy to write-protected media. Carry to Z3. Log the media serial number.
+    check: Media log signed.
+  - n: 3
+    do: 'On the import host, verify the signature and every hash: `minisign -Vm manifest -p <pubkey>` then `sha256sum -c manifest`.'
+    check: Both pass. Any failure stops the import.
+  - n: 4
+    do: Scan the contents again on the import host (virus scan and vulnerability scan with the local feeds).
+    check: No findings above policy.
+  - n: 5
+    do: 'Import: container images with `skopeo copy` to the local registry by digest; repositories into a dated directory;
+      firmware to the offline store.'
+    check: Registry lists images by digest. Repository metadata present.
+  - n: 6
+    do: Check the cosign signatures of the images against the pipeline key.
+    check: All verified.
+  - n: 7
+    do: Update the inventory and SBOM records in NetBox and Git.
+    check: Records updated.
+  - n: 8
+    do: Wipe the media and log the wipe.
+    check: Media log complete.
+  back_out: If anything fails, delete the staging directory, keep the media in a bag, and tell the security lead. Never import
+    a partly verified bundle.
+  evidence: Manifest, signature check output, scan results, media log, import log (AT-18 tests refusal on corruption).
+- id: RB-18
+  name: Restore test (monthly)
+  use_when: Monthly, to prove that restores still work.
+  run_by: Platform engineer on rota
+  approver: None. The result goes to the platform owner.
+  inputs: random VM, target
+  outputs: restore time and checksum result
+  components:
+  - BC-02
+  time_target: Not timed (done as needed)
+  tests:
+  - AT-05
+  preconditions:
+  - The monthly rota names the engineer.
+  - The restore target is an isolated test network or Z7.
+  stop_conditions: []
+  steps:
+  - n: 1
+    do: 'Pick a VM at random: `shuf -n1 inventory/vms.txt` per class (one A, one B, one C each month).'
+    check: VM chosen. Record it.
+  - n: 2
+    do: 'Restore with RB-05 onto a new VM ID with the network down, from the isolated PBS (alternate month: primary PBS).'
+    check: The VM runs.
+  - n: 3
+    do: 'Check content: compare a checksum list or a data sample with the live system, and run the application check.'
+    check: Matches.
+  - n: 4
+    do: 'Clean up: destroy the test VM.'
+    check: Gone.
+  - n: 5
+    do: Record the restore time, size and result. Raise a ticket for any failure.
+    check: Result in `evidence/restore-tests/`.
+  back_out: None needed. The live system is not changed.
+  evidence: Restore time, checksum result, VM and backup used (acceptance test AT-05 style).
